@@ -1,10 +1,11 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 
 import { Class } from './class.entity';
 import { ClassRegistration } from './registration.entity';
 import { Subscription } from '../subscriptions/subscription.entity';
+import { Student } from 'src/students/student.entity';
 
 @Injectable()
 export class ClassesService {
@@ -17,6 +18,11 @@ export class ClassesService {
 
         @InjectRepository(Subscription)
         private subRepo: Repository<Subscription>,
+
+        @InjectRepository(Student)
+        private studentRepo: Repository<Student>,
+
+        private dataSource: DataSource,
     ) { }
 
     async create(data) {
@@ -28,10 +34,23 @@ export class ClassesService {
     }
 
     async register(classId: number, studentId: number) {
+        console.log(studentId, classId);
         const cls = await this.classRepo.findOne({ where: { id: classId } });
-        if (!cls) {
-            throw new Error('Class not found');
-        }
+        if (!cls) throw new BadRequestException('Class not found');
+
+        const student = await this.studentRepo.findOne({ where: { id: studentId } });
+        if (!student) throw new BadRequestException('Student not found');
+
+        // check duplicate
+        const existing = await this.regRepo.findOne({
+            where: {
+                class: { id: classId },
+                student: { id: studentId },
+            },
+        });
+
+        if (existing) throw new BadRequestException('Already registered');
+
         // check full
         const count = await this.regRepo.count({
             where: { class: { id: classId } },
@@ -45,7 +64,8 @@ export class ClassesService {
         const conflict = await this.regRepo
             .createQueryBuilder('r')
             .leftJoin('r.class', 'c')
-            .where('r.student.id = :studentId', { studentId })
+            .leftJoin('r.student', 's')
+            .where('s.id = :studentId', { studentId })
             .andWhere('c.day_of_week = :day', { day: cls.day_of_week })
             .andWhere('c.time_slot = :slot', { slot: cls.time_slot })
             .getOne();
@@ -58,22 +78,30 @@ export class ClassesService {
         const sub = await this.subRepo.findOne({
             where: { student: { id: studentId } },
         });
+        
+        if (!sub) throw new BadRequestException('No subscription');
 
-        if (!sub || new Date() > sub.end_date || sub.used_sessions >= sub.total_sessions) {
-            throw new BadRequestException('Invalid subscription');
+        if (new Date() > new Date(sub.end_date)) {
+            throw new BadRequestException('Subscription expired');
         }
 
-        const reg = this.regRepo.create({
-            class: { id: classId },
-            student: { id: studentId },
+        if (sub.used_sessions >= sub.total_sessions) {
+            throw new BadRequestException('No sessions left');
+        }
+
+        return await this.dataSource.transaction(async manager => {
+            const reg = manager.create(ClassRegistration, {
+                class: { id: classId },
+                student: { id: studentId },
+            });
+
+            await manager.save(reg);
+
+            sub.used_sessions += 1;
+            await manager.save(sub);
+
+            return reg;
         });
-
-        await this.regRepo.save(reg);
-
-        sub.used_sessions += 1;
-        await this.subRepo.save(sub);
-
-        return reg;
     }
 
     async cancel(regId: number) {

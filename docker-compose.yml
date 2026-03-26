@@ -1,12 +1,11 @@
-version: "3.8"
-
 services:
   db:
     image: mysql:8
     container_name: lms-db
     restart: always
+    command: --default-authentication-plugin=mysql_native_password
     environment:
-      MYSQL_ROOT_PASSWORD: 123456
+      MYSQL_ROOT_PASSWORD: 
       MYSQL_DATABASE: lms
     ports:
       - "3306:3306"
@@ -14,7 +13,7 @@ services:
       - db_data:/var/lib/mysql
 
   backend:
-    build: ./backend-test
+    build: ./backend-test   # 👈 sửa theo folder của bạn
     container_name: lms-backend
     restart: always
     ports:
@@ -23,9 +22,8 @@ services:
       - db
     environment:
       DB_HOST: db
-      DB_PORT: 3306
       DB_USER: root
-      DB_PASS: 123456
+      DB_PASS: 
       DB_NAME: lms
 
   frontend:
