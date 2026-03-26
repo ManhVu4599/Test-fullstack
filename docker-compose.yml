@@ -14,7 +14,7 @@ services:
       - db_data:/var/lib/mysql
 
   backend:
-    build: ./backend
+    build: ./backend-test
     container_name: lms-backend
     restart: always
     ports:
